@@ -158,7 +158,9 @@ describe('PasskeyProvider', () => {
           operation: 'Test operation',
           cleanupFn
         });
-      } catch (e) {}
+      } catch {
+        // expected: handlePasskeyErrors always throws
+      }
 
       expect(cleanupFn).toHaveBeenCalledTimes(1);
     });

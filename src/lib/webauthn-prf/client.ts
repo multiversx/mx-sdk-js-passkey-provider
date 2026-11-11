@@ -1,6 +1,5 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // source code: https://github.com/holestorage/webauthn-prf
-import ShortUniqueId from 'short-unique-id';
 import {
   AuthenticateOptions,
   AuthenticationEncoded,
@@ -22,6 +21,36 @@ import * as utils from './utils';
 const randomness =
   '125,31,50,6,242,196,44,99,212,140,13,135,165,76,139,234,130,235,189,246,131,38,217,236,172,174,67,82,180,79,137,150';
 const salt = new Uint8Array(randomness.split(',').map((str) => parseInt(str)));
+
+// PRF (hmac-secret) outputs are always 32 bytes
+const PRF_OUTPUT_LENGTH = 32;
+
+/**
+ * Reads the PRF output from the credential and checks it has the expected length.
+ * An empty or truncated output would derive a weak or shared wallet key.
+ */
+function getPrfOutput(credential: PublicKeyCredential): Uint8Array {
+  const extensionResults =
+    credential.getClientExtensionResults() as Partial<AuthenticationExtensionsClientOutputsWithPrf>;
+  const first = extensionResults.prf?.results?.first;
+
+  if (!first || first.byteLength !== PRF_OUTPUT_LENGTH) {
+    throw new Error('Authenticator did not return a valid PRF output');
+  }
+
+  return new Uint8Array(first);
+}
+
+const USERNAME_SUFFIX_ALPHABET =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+
+function randomSuffix(length: number): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+  return Array.from(
+    bytes,
+    (byte) => USERNAME_SUFFIX_ALPHABET[byte % USERNAME_SUFFIX_ALPHABET.length]
+  ).join('');
+}
 
 /**
  * Returns whether passwordless authentication is available on this browser/platform or not.
@@ -57,7 +86,7 @@ async function getAuthAttachment(
     } else {
       return 'cross-platform';
     }
-  } catch (e) {
+  } catch {
     // might happen due to some security policies
     // see https://w3c.github.io/webauthn/#sctn-isUserVerifyingPlatformAuthenticatorAvailable
     return undefined; // The webauthn protocol considers `null` as invalid but `undefined` as "both"!
@@ -111,8 +140,7 @@ export async function register(
   if (!utils.isBase64url(challenge)) {
     throw new Error('Provided challenge is not properly encoded in Base64url');
   }
-  const uid = new ShortUniqueId({ length: 5 });
-  const usernameRandom = uid.rnd();
+  const usernameRandom = randomSuffix(5);
   const creationOptions: PublicKeyCredentialCreationOptions = {
     challenge: utils.parseBase64url(challenge),
     rp: {
@@ -120,9 +148,9 @@ export async function register(
       name: getDomainWithoutSubdomain(window.location.href)
     },
     user: {
-      id: await utils.sha256(
-        new TextEncoder().encode(`${username}-${usernameRandom}`)
-      ), // ID should not be directly "identifiable" for privacy concerns
+      // Random, non-identifying handle. Reusing a handle on the same authenticator
+      // would overwrite the existing passkey (and lose access to its wallet).
+      id: crypto.getRandomValues(new Uint8Array(32)),
       name: `${username}-${usernameRandom}`,
       displayName: `${username}-${usernameRandom}`
     },
@@ -147,18 +175,10 @@ export async function register(
     }
   };
 
-  if (options.debug) {
-    console.debug(creationOptions);
-  }
-
   const credential = (await navigator.credentials.create({
     publicKey: creationOptions as any,
     signal: options.signal
   })) as PublicKeyCredential;
-
-  if (options.debug) {
-    console.debug(credential);
-  }
 
   if (credential.authenticatorAttachment !== 'platform') {
     throw new Error('Cross Platform authentication is not supported.');
@@ -193,11 +213,7 @@ export async function register(
       ).getAuthenticatorData()
     ),
     clientData: utils.toBase64url(response.clientDataJSON),
-    extensionResults: new Uint8Array(
-      (
-        credential.getClientExtensionResults() as AuthenticationExtensionsClientOutputsWithPrf
-      ).prf.results.first
-    )
+    extensionResults: getPrfOutput(credential)
   };
 
   const registrationResponseJSON = {
@@ -208,7 +224,7 @@ export async function register(
       clientDataJSON: utils.toBase64url(response.clientDataJSON)
     },
     type: credential.type,
-    clientExtensionResults: credential.getClientExtensionResults()
+    clientExtensionResults: {}
   };
 
   if (options.attestation) {
@@ -244,7 +260,7 @@ async function getTransports(
     } else {
       return roaming;
     }
-  } catch (e) {
+  } catch {
     return [...local, ...roaming];
   }
 }
@@ -296,19 +312,11 @@ export async function authenticate(
     }
   };
 
-  if (options.debug) {
-    console.debug(authOptions);
-  }
-
   const auth = (await navigator.credentials.get({
     publicKey: authOptions as any,
     mediation: options.mediation,
     signal: options.signal
   })) as PublicKeyCredential;
-
-  if (options.debug) {
-    console.debug(auth);
-  }
 
   const response = auth.response as AuthenticatorAssertionResponse;
 
@@ -318,11 +326,7 @@ export async function authenticate(
     authenticatorData: utils.toBase64url(response.authenticatorData),
     clientData: utils.toBase64url(response.clientDataJSON),
     signature: utils.toBase64url(response.signature),
-    extensionResults: new Uint8Array(
-      (
-        auth.getClientExtensionResults() as AuthenticationExtensionsClientOutputsWithPrf
-      ).prf.results.first
-    )
+    extensionResults: getPrfOutput(auth)
   };
 
   const authenticationResponseJSON = {
@@ -337,7 +341,7 @@ export async function authenticate(
         : null
     },
     type: auth.type,
-    clientExtensionResults: auth.getClientExtensionResults()
+    clientExtensionResults: {}
   };
 
   return { authentication, authenticationResponse: authenticationResponseJSON };
