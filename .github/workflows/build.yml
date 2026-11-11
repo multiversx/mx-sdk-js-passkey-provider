@@ -5,28 +5,21 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Fix permissions
-        run: |
-          sudo chown -R $USER:$USER ${{ github.workspace }}
-          sudo chmod -R 755 ${{ github.workspace }}
-        continue-on-error: true
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
-          ref: ${{ github.ref }}
-          clean: true
-      - name: Set up Node.js
-        uses: actions/setup-node@v3
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
         with:
-          node-version: 18
-      - name: Setup pnpm
-        run: npm install -g pnpm
-      - name: Remove node_modules
-        run: rm -rf node_modules
-      - name: Install Dependencies
-        run: pnpm install
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec eslint src
       - run: pnpm run compile
       - run: pnpm run test
