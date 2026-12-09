@@ -1,10 +1,6 @@
 name: Publish sdk-passkey-provider
 
 on:
-  push:
-    branches: [main]
-  repository_dispatch:
-    types: publish-npm
   workflow_dispatch:
 
 permissions:
@@ -21,8 +17,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@v6
+        with:
+          version: 12
       - uses: actions/setup-node@v6
-        with:          
+        with:
           node-version: 24
           registry-url: https://registry.npmjs.org/
       - run: pnpm install --frozen-lockfile

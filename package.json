@@ -11,9 +11,8 @@
     "type": "git",
     "url": "git+https://github.com/multiversx/mx-sdk-js-passkey-provider.git"
   },
-  "packageManager": "pnpm@11.11.0",
   "engines": {
-    "node": ">=18"
+    "node": ">=24"
   },
   "scripts": {
     "compile": "tsc -p tsconfig.json",
@@ -27,12 +26,12 @@
   "author": "MultiversX",
   "license": "GPL-3.0-or-later",
   "devDependencies": {
-    "@multiversx/sdk-core": "^16.0.0",
+    "@multiversx/sdk-core": "^16.1.0",
     "@swc/core": "^1.16.22",
     "@swc/jest": "^0.2.39",
     "@types/jest": "^30.0.0",
     "@types/node": "^24.19.2",
-    "axios": "^1.21.1",
+    "axios": "^1.22.0",
     "bignumber.js": "^9.3.1",
     "eslint": "^10.14.0",
     "eslint-config-prettier": "^10.1.8",
