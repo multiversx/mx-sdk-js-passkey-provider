@@ -10,18 +10,15 @@ export interface AuthenticateOptions {
   userVerification?: UserVerificationRequirement;
   authenticatorType?: AuthType;
   timeout?: number;
-  debug?: boolean;
   mediation?: CredentialMediationRequirement;
   signal?: AbortSignal;
 }
 
-export interface AuthenticatorResponseWithAlgorithm
-  extends AuthenticatorResponse {
+export interface AuthenticatorResponseWithAlgorithm extends AuthenticatorResponse {
   getPublicKeyAlgorithm: () => NumAlgo;
 }
 
-export interface AuthenticationExtensionsClientOutputsWithPrf
-  extends AuthenticationExtensionsClientOutputs {
+export interface AuthenticationExtensionsClientOutputsWithPrf extends AuthenticationExtensionsClientOutputs {
   prf: {
     results: {
       first: ArrayBuffer;
@@ -29,13 +26,11 @@ export interface AuthenticationExtensionsClientOutputsWithPrf
   };
 }
 
-export interface AuthenticatorAttestationResponseWithPublicKey
-  extends AuthenticatorAttestationResponse {
+export interface AuthenticatorAttestationResponseWithPublicKey extends AuthenticatorAttestationResponse {
   getPublicKey: () => ArrayBuffer | null;
 }
 
-export interface AuthenticatorAttestationResponseWithData
-  extends AuthenticatorAttestationResponse {
+export interface AuthenticatorAttestationResponseWithData extends AuthenticatorAttestationResponse {
   getAuthenticatorData: () => ArrayBuffer;
 }
 
