@@ -7,9 +7,6 @@ import {
   UserSecretKey,
   UserSigner
 } from '@multiversx/sdk-core';
-import * as ed from '@noble/ed25519';
-import { sha512 } from '@noble/hashes/sha512';
-
 import axios from 'axios';
 import {
   PASSKEY_AUTHENTICATE_ENDPOINT,
@@ -28,6 +25,9 @@ import {
 } from './errors';
 import { client } from './lib/webauthn-prf';
 
+// PRF (hmac-secret) outputs are always 32 bytes
+const PRF_OUTPUT_LENGTH = 32;
+
 interface IPasskeyAccount {
   address: string;
   name?: string;
@@ -35,7 +35,7 @@ interface IPasskeyAccount {
 }
 
 interface ISignMessageParams {
-  message: string;
+  data: Uint8Array;
   address?: string;
   privateKey: string;
 }
@@ -45,12 +45,6 @@ interface IHandlePasskeyErrorsParams {
   operation: string;
   cleanupFn?: () => void;
 }
-
-// By setting this property, we're telling the library
-// which specific SHA-512 implementation to use
-// when performing cryptographic operations
-// like generating keys and signing data
-ed.etc.sha512Sync = sha512;
 
 export class PasskeyProvider {
   public account: IPasskeyAccount = { address: '' };
@@ -129,7 +123,7 @@ export class PasskeyProvider {
       if (token) {
         const signedToken = await this.signMessageWithPrivateKey({
           address: this.account.address,
-          message: `${this.account.address}${token}{}`,
+          data: Buffer.from(`${this.account.address}${token}{}`),
           privateKey: this.keyPair.privateKey
         });
 
@@ -149,6 +143,7 @@ export class PasskeyProvider {
         signature: this.account.signature
       };
     } catch (error) {
+      this.destroyKeyPair();
       this.resetAbortController();
       throw error;
     }
@@ -159,7 +154,7 @@ export class PasskeyProvider {
   }
 
   private async signMessageWithPrivateKey({
-    message,
+    data,
     address,
     privateKey
   }: ISignMessageParams): Promise<Message> {
@@ -167,7 +162,7 @@ export class PasskeyProvider {
 
     const msg = new Message({
       ...(address ? { address: new Address(address) } : {}),
-      data: Buffer.from(message)
+      data
     });
 
     const messageComputer = new MessageComputer();
@@ -191,14 +186,22 @@ export class PasskeyProvider {
       throw new Error('Web Crypto API is not available');
     }
 
+    if (prfOutput.byteLength !== PRF_OUTPUT_LENGTH) {
+      throw new AuthenticatorNotSupported();
+    }
+
+    // Copy so only this view's bytes are used (not the whole underlying buffer)
+    const prfBytes = new Uint8Array(prfOutput);
+
     // Import the PRF output as a CryptoKey
     const keyMaterial = await safeWindow.crypto.subtle.importKey(
       'raw', // format of the key material
-      prfOutput.buffer, // the key material
+      prfBytes, // the key material
       'HKDF', // HMAC-based Key Derivation Function
       false, // non-extractable
       ['deriveBits'] // keyUsages
     );
+    prfBytes.fill(0);
 
     //should be hardcoded in order to have deterministic output
     const salt = new Uint8Array([]); // Empty salt
@@ -208,8 +211,8 @@ export class PasskeyProvider {
       {
         name: 'HKDF',
         hash: 'SHA-256',
-        salt: salt.buffer,
-        info: info.buffer
+        salt,
+        info
       },
       keyMaterial,
       256 // Length in bits
@@ -218,22 +221,10 @@ export class PasskeyProvider {
     return new Uint8Array(derivedBitsBuffer);
   }
 
-  // Generate the Ed25519 key pair
-  private generateEd25519KeyPair(privateKeySeed: Uint8Array) {
-    const privateKey = privateKeySeed;
-    const publicKey = ed.getPublicKey(privateKey);
-
-    return {
-      publicKey,
-      privateKey
-    };
-  }
-
   public async getUserKeyPair(prfOutput: Uint8Array) {
+    // The derived 32-byte seed is used directly as the Ed25519 secret key
     const privateKeySeed = await this.derivePrivateKeySeed(prfOutput);
-    const { privateKey } = this.generateEd25519KeyPair(privateKeySeed);
-
-    const userSecretKey = new UserSecretKey(privateKey);
+    const userSecretKey = new UserSecretKey(privateKeySeed);
     const address = userSecretKey.generatePublicKey().toAddress();
 
     return {
@@ -299,14 +290,15 @@ export class PasskeyProvider {
         throw new DOMException('Operation was cancelled', 'AbortError');
       }
 
-      await this.setUserKeyPair(extensionResults);
+      this.keyPair = keyPairData;
       this.resetAbortController();
       return this.login({ token });
     } catch (error) {
       this.resetAbortController();
       this.handlePasskeyErrors({
         error,
-        operation: 'Passkey registration'
+        operation: 'Passkey registration',
+        cleanupFn: () => this.destroyKeyPair()
       });
     }
   }
@@ -371,12 +363,13 @@ export class PasskeyProvider {
         throw new DOMException('Operation was cancelled', 'AbortError');
       }
 
-      await this.setUserKeyPair(extensionResults);
+      this.keyPair = keyPairData;
     } catch (error) {
       this.resetAbortController();
       this.handlePasskeyErrors({
         error,
-        operation: 'Passkey authentication'
+        operation: 'Passkey authentication',
+        cleanupFn: () => this.destroyKeyPair()
       });
     }
   }
@@ -539,7 +532,7 @@ export class PasskeyProvider {
       }
 
       const signedMessage = await this.signMessageWithPrivateKey({
-        message: message.data.toString(),
+        data: message.data,
         address: this.account.address,
         privateKey
       });
